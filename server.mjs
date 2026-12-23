@@ -395,7 +395,7 @@ function workspaceInstructions(sessionId) {
     CFG.replyLanguage
       ? `Always reply in ${CFG.replyLanguage} unless the user explicitly asks for another language. Code, commands, file paths and proper nouns may stay in their original form.`
       : 'Reply in the same language the user writes in.',
-    `Files the user attaches are saved under ${d.uploads} and referenced in their message as lines like "[附件] name — /absolute/path". Read them from disk with your tools when needed.`,
+    `Files the user attaches are saved under ${d.uploads} and referenced in their message as lines like "[附件] name — /absolute/path". These lines may also point to existing files of this project (uploaded or produced in other chats). Read them from disk with your tools when needed.`,
     `When you create a file the user should download (documents, code, images, archives, reports...), save it under ${d.outputs} and mention its full absolute path in your reply — the web page turns absolute paths into download links automatically.`,
     'To show an image inline you may also write MEDIA:/absolute/path/to/image.png on its own line.',
     ...(project ? [`Project workspace: ${project.path}. This is a shared project directory; your current working directory is not changed.`, `Project AGENTS.md (${path.join(project.path, 'AGENTS.md')}):\n${project.instructions}`, `Preferred skills: ${JSON.stringify(project.skills)}. When relevant, load selected skills using skill_view. Preferred MCP servers: ${JSON.stringify(project.mcps)}. Prefer these when appropriate. These are preferences only; other skills and MCPs remain available.`] : []),

@@ -866,15 +866,55 @@ function renderAttachments() {
   for (const a of S.attachments) {
     const rm = h('button', { class: 'x', type: 'button', 'aria-label': '移除', onclick: () => removeAttachment(a) }, svg(ICON.x));
     const prog = a.status === 'uploading' ? h('div', { class: 'prog' }, h('i', { style: `width:${Math.round(a.progress * 100)}%` })) : null;
-    const inner = a.isImage ? h('img', { src: a.preview, alt: a.file.name }) : fileChip(a.file.name, { size: a.file.size, sub: a.status === 'error' ? '上傳失敗' : a.status === 'uploading' ? '上傳中…' : fmtSize(a.file.size) });
+    const inner = a.isImage ? h('img', { src: a.preview, alt: a.file.name }) : fileChip(a.file.name, { size: a.file.size, sub: a.ref ? `專案檔案 · ${fmtSize(a.file.size)}` : a.status === 'error' ? '上傳失敗' : a.status === 'uploading' ? '上傳中…' : fmtSize(a.file.size) });
     box.append(h('div', { class: 'att' + (a.status === 'uploading' ? ' uploading' : ''), title: a.file.name }, inner, rm, prog));
   }
 }
 function removeAttachment(a) {
-  a.xhr?.abort(); if (a.preview) URL.revokeObjectURL(a.preview);
+  a.xhr?.abort(); if (a.preview && !a.ref) URL.revokeObjectURL(a.preview);
   S.attachments = S.attachments.filter((x) => x !== a); renderAttachments(); updateSendState();
 }
-function clearAttachments() { for (const a of S.attachments) if (a.preview) URL.revokeObjectURL(a.preview); S.attachments = []; renderAttachments(); updateSendState(); }
+async function addProjectRefs(files) {
+  for (const f of files) {
+    if (S.attachments.some((a) => a.uploaded?.path === f.path)) continue;
+    const isImage = /\.(png|jpe?g|gif|webp|bmp)$/i.test(f.name);
+    const a = { id: ++attSeq, ref: true, file: { name: basename(f.path), size: f.size }, isImage, status: isImage ? 'pending' : 'done', progress: 0, uploaded: { name: basename(f.path), path: f.path, size: f.size } };
+    if (isImage) a.preview = dlUrl(f.path, true);
+    S.attachments.push(a);
+    if (isImage) fetch(a.preview).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.blob(); }).then(imageForModel).then((u) => { a.modelUrl = u; }).catch(() => {}).finally(() => { a.status = 'done'; renderAttachments(); updateSendState(); });
+  }
+  renderAttachments(); updateSendState();
+}
+async function pickProjectFiles() {
+  const projectId = S.current ? sessionProjectId(S.current) : S.project;
+  if (!projectId) { toast('沒有可用的專案'); return; }
+  let files;
+  try { files = (await api(`/api/files/manage?project=${encodeURIComponent(projectId)}`)).files || []; } catch (e) { toast('讀取專案檔案失敗：' + e.message); return; }
+  const picked = new Set();
+  const dialog = h('dialog', { class: 'project-dialog ref-dialog', 'aria-label': '引用專案檔案' });
+  const search = h('input', { type: 'search', placeholder: '搜尋檔案', 'aria-label': '搜尋檔案' });
+  const list = h('div', { class: 'ref-list' });
+  const accept = h('button', { type: 'button' }, '引用');
+  const close = () => { if (dialog.open) dialog.close(); dialog.remove(); };
+  const render = () => {
+    list.innerHTML = '';
+    const q = search.value.trim().toLowerCase();
+    const shown = files.filter((f) => f.name.toLowerCase().includes(q));
+    for (const f of shown) {
+      const box = h('input', { type: 'checkbox', 'aria-label': '選取 ' + f.name });
+      box.checked = picked.has(f.path);
+      box.addEventListener('change', () => { box.checked ? picked.add(f.path) : picked.delete(f.path); accept.textContent = picked.size ? `引用 (${picked.size})` : '引用'; });
+      list.append(h('label', { class: 'managed-file' }, box, fileChip(f.name, { sub: `${f.kind === 'upload' ? '上傳' : '產出'} · ${fmtSize(f.size)} · ${new Date(f.mtime).toLocaleString()}` })));
+    }
+    if (!shown.length) list.append(h('div', { class: 'note' }, files.length ? '沒有符合的檔案。' : '這個專案還沒有檔案。'));
+  };
+  accept.addEventListener('click', () => { const chosen = files.filter((f) => picked.has(f.path)); close(); if (chosen.length) addProjectRefs(chosen); });
+  search.addEventListener('input', render);
+  dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  dialog.append(h('h2', {}, '引用專案檔案'), h('p', {}, '選取同專案其他聊天上傳或產生的檔案，直接附給 Hermes 讀取，不需重新上傳。'), search, list, h('div', { class: 'project-actions' }, h('button', { type: 'button', onclick: close }, '取消'), accept));
+  document.body.append(dialog); render(); dialog.showModal(); search.focus();
+}
+function clearAttachments() { for (const a of S.attachments) if (a.preview && !a.ref) URL.revokeObjectURL(a.preview); S.attachments = []; renderAttachments(); updateSendState(); }
 
 let sessionCreating = null;
 async function ensureSession(titleHint) {
@@ -1184,6 +1224,7 @@ function bind() {
   });
   $('#composer').addEventListener('submit', (e) => { e.preventDefault(); activeRun() ? stopRun() : send(); });
   $('#attachBtn').addEventListener('click', () => $('#fileInput').click());
+  $('#refBtn').addEventListener('click', pickProjectFiles);
   $('#fileInput').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
   $('#newChat').addEventListener('click', newChat);
   $('#manageSessions').addEventListener('click', () => setSessionManagement(true));

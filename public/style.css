@@ -475,6 +475,14 @@ a.file-chip:hover { background: var(--bg-hover); }
 .project-choices { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0 16px; max-height:120px; overflow:auto; }
 .project-actions { display:flex; justify-content:flex-end; gap:8px; }
 .project-move-dialog { width:min(440px, calc(100% - 32px)); }
+.ref-dialog { width:min(560px, calc(100% - 32px)); display:flex; flex-direction:column; gap:10px; }
+.ref-dialog:not([open]) { display:none; }
+.ref-dialog h2, .ref-dialog p { margin:0; }
+.ref-dialog p { color:var(--text-3); line-height:1.5; font-size:13px; }
+.ref-dialog input[type=search] { width:100%; padding:8px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--text); }
+.ref-list { max-height:50vh; overflow:auto; display:flex; flex-direction:column; gap:6px; }
+.ref-list .file-chip { display:flex; max-width:none; cursor:pointer; }
+.ref-list .note { font-size:12px; color:var(--text-3); padding:6px 4px; }
 .project-move-dialog h2 { margin:0 0 12px; }
 .project-move-dialog p { color:var(--text-3); line-height:1.5; }
 .project-move-dialog > label { margin:12px 0 6px; }
