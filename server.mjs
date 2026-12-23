@@ -353,6 +353,45 @@ function hermesHeaders(extra = {}) {
   return { Authorization: `Bearer ${CFG.hermesKey}`, ...extra };
 }
 
+const runKeepers = new Map();
+const RUN_TERMINAL = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
+const KEEPER_MAX_MS = 24 * 60 * 60 * 1000;
+function keepRun(runId) {
+  if (runKeepers.has(runId)) return;
+  const ac = new AbortController();
+  runKeepers.set(runId, ac);
+  (async () => {
+    const started = Date.now();
+    let seq = -1;
+    while (!ac.signal.aborted && Date.now() - started < KEEPER_MAX_MS) {
+      let closed = false;
+      try {
+        const r = await fetch(`${CFG.hermesUrl}/v1/runs/${runId}/events?last_seq=${seq}`, { headers: hermesHeaders(), signal: ac.signal });
+        if (r.status === 404) break;
+        if (r.ok && r.body) {
+          const decoder = new TextDecoder();
+          let buf = '';
+          for await (const chunk of r.body) {
+            buf += decoder.decode(chunk, { stream: true });
+            const lines = buf.split('\n'); buf = lines.pop();
+            for (const line of lines) {
+              const id = line.match(/^id:\s*(\d+)/);
+              if (id) seq = Math.max(seq, Number(id[1]));
+              if (line.startsWith(': stream closed')) closed = true;
+            }
+          }
+        }
+      } catch {}
+      if (closed || ac.signal.aborted) break;
+      try {
+        const s = await fetch(`${CFG.hermesUrl}/v1/runs/${runId}`, { headers: hermesHeaders(), signal: ac.signal });
+        if (s.status === 404 || (s.ok && RUN_TERMINAL.has((await s.json()).status))) break;
+      } catch {}
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  })().finally(() => { if (runKeepers.get(runId) === ac) runKeepers.delete(runId); });
+}
+
 async function proxy(req, res, upstreamPath, { body, method } = {}) {
   const init = { method: method || req.method, headers: hermesHeaders() };
   if (body !== undefined) {
@@ -611,6 +650,7 @@ async function handleApi(req, res, url) {
     if (!RUN_ID_RE.test(m[1])) return send(res, 400, { error: { message: 'bad run id' } });
     const seq = url.searchParams.get('last_seq');
     if (seq !== null && !/^(?:-1|[0-9]+)$/.test(seq)) return send(res, 400, { error: { message: 'bad sequence' } });
+    if (m[2]) keepRun(m[1]);
     return proxy(req, res, `/v1/runs/${m[1]}${m[2] || ''}${m[2] && seq !== null ? `?last_seq=${seq}` : ''}`);
   }
 

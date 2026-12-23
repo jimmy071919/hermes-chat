@@ -17,6 +17,6 @@ test('proxy admits independently, replays after subscriber disconnect, and stops
  const response=await fetch(base+'/api/runs',{method:'POST',headers:{'content-type':'application/json','Idempotency-Key':'stable-key'},body:JSON.stringify({session_id:'session_1',input:'[附件] x — /tmp/x',model:'m'})}); assert.equal(response.status,202); assert.equal(key,'stable-key'); assert.match(posted.instructions,/Hermes Chat/); assert.match(posted.input,/附件/);
  const ac=new AbortController(); const stream=await fetch(base+'/api/runs/run_123/events?last_seq=-1',{signal:ac.signal}); const reader=stream.body.getReader(); await reader.read(); ac.abort(); await sleep(50);
  assert.equal((await (await fetch(base+'/api/runs/run_123')).json()).status,'running');
- const replay=await (await fetch(base+'/api/runs/run_123/events?last_seq=0')).text(); assert.match(replay,/finished/); assert.equal(subscriptions,2);
+ const replay=await (await fetch(base+'/api/runs/run_123/events?last_seq=0')).text(); assert.match(replay,/finished/); assert.equal(subscriptions,3);
  assert.equal((await fetch(base+'/api/runs/run_123/stop',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,200); assert.equal((await (await fetch(base+'/api/runs/run_123')).json()).status,'cancelled');
 });

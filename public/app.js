@@ -1112,11 +1112,12 @@ async function send() {
 
 async function followRun(st) {
   const view = st.view;
-  let finished = false, disconnectNotice = false;
+  let finished = false, disconnectNotice = false, expired = false, expiredNotice = false;
   while (!finished) {
-    try {
+    if (!expired) try {
       const r = await fetch(`/api/runs/${encodeURIComponent(st.runId)}/events?last_seq=${st.seq}`, { signal: st.ctrl.signal });
       if (r.status === 401) { location.href = '/login'; return; }
+      if (r.status === 404) expired = true;
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
       if (disconnectNotice) { view.status('已重新連線，等待執行狀態…'); disconnectNotice = false; }
       for await (let [event, data] of sseEvents(r.body)) {
@@ -1154,12 +1155,18 @@ async function followRun(st) {
         }
       } catch (e) { console.warn('run status', e); }
     }
+    if (!finished && expired) {
+      if (!expiredNotice) { view.status('即時進度已過期，工作仍在執行中…'); view.meta('即時進度已過期，工作仍在執行中，完成後會自動載入完整紀錄'); expiredNotice = true; }
+      await new Promise(r => setTimeout(r, 3000));
+      continue;
+    }
     if (!finished) { if (!disconnectNotice) { view.status('連線中斷，正在重新連線…'); view.meta('連線中斷，正在重新連線…'); disconnectNotice = true; } await new Promise(r => setTimeout(r, 2000)); }
   }
   try { localStorage.removeItem(`hc.run.${st.sid}`); } catch {}
   view.setStreaming(false); view.finishTools(); if (S.current === st.sid) hideApproval();
   if (S.runs.get(st.sid) === st) S.runs.delete(st.sid);
   updateSendState(); loadSessions(); refreshFiles();
+  if (expired && S.current === st.sid) openSession(st.sid, { quiet: true });
 }
 
 function resumeRun(sid) {
