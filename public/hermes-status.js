@@ -40,7 +40,7 @@
   }
   async function refresh() {
     const version = ++requestVersion;
-    status.textContent = '正在取得資料…';
+    status.parentElement.hidden = false; status.textContent = '正在取得資料…';
     try {
       const response = await fetch('/api/hermes-inspect', { credentials: 'same-origin', cache: 'no-store' });
       if (!response.ok) throw new Error(`無法讀取 Hermes 資料（HTTP ${response.status}）。`);
@@ -49,7 +49,7 @@
       items = [{ path: 'Hermes 設定與文件/設定（白名單與遮蔽）', text: JSON.stringify(data.config, null, 2) }];
       for (const doc of data.documents || []) items.push({ path: `Hermes 設定與文件/${doc.name}`, text: doc.content });
       for (const doc of [...(data.skills || []), ...(data.references || [])]) items.push({ path: `Skills/${doc.path}`, text: doc.content });
-      status.textContent = `Profile：${data.profile}；Skills：${(data.skills || []).length}；參考文件：${(data.references || []).length}；快照時間：${new Date(data.timestamp * 1000).toLocaleString()}。${data.limitations}`;
+      status.textContent = ''; status.parentElement.hidden = true;
       const current = items.find(item => item.path === selected);
       if (current) content.textContent = current.text;
       else { selected = ''; title.textContent = '選擇文件'; content.textContent = '選擇文件以檢視。'; }
