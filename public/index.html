@@ -34,11 +34,9 @@
     <div class="project-heading"><span>專案</span><button id="projectCreate" type="button" aria-label="建立專案" title="建立專案">＋</button></div>
     <div id="projectList" aria-label="專案清單"></div>
     <nav id="sessionList" aria-label="聊天紀錄"></nav>
-    <button id="manageFiles" class="side-admin" type="button">檔案管理</button>
-    <button id="hermesStatusOpen" class="side-admin" type="button">Hermes 狀態</button>
     <button id="adminBtn" class="side-admin" type="button">
       <svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-      <span>管理（MCP／Skills／模型）</span>
+      <span>設定</span>
     </button>
     <div class="side-bottom">
       <div id="health" class="health"><span class="dot"></span><span class="txt">連線中…</span></div>
@@ -135,11 +133,11 @@
     <div id="filesBody"></div>
   </aside>
 </div>
-<dialog id="fileManagerDialog" aria-labelledby="fileManagerTitle">
+<div id="settingsPanes" hidden>
+<div id="fileManagerPane">
   <div class="panel-head">
     <strong id="fileManagerTitle">檔案管理</strong>
     <button id="refreshManager" class="icon-btn" type="button" title="重新整理" aria-label="重新整理">↻</button>
-    <button id="closeManager" class="icon-btn" type="button" aria-label="關閉">✕</button>
   </div>
     <div id="fileManagerControls">
       <input id="fileSearch" type="search" placeholder="搜尋檔名或來源" aria-label="搜尋檔案">
@@ -151,20 +149,23 @@
       <div class="note">專案檔案可能由多個聊天共用；刪除後無法復原。</div>
     </div>
     <div id="managerFilesBody"></div>
-</dialog>
-<dialog id="hermesStatusDialog" aria-labelledby="hermesStatusTitle">
-  <div class="panel-head"><strong id="hermesStatusTitle">Hermes 狀態</strong><button id="hermesStatusRefresh" class="icon-btn" type="button" aria-label="重新整理">↻</button><button id="hermesStatusClose" class="icon-btn" type="button" aria-label="關閉">✕</button></div>
+</div>
+<div id="hermesStatusPane">
+  <div class="panel-head"><strong id="hermesStatusTitle">Hermes 狀態</strong><button id="hermesStatusRefresh" class="icon-btn" type="button" aria-label="重新整理">↻</button></div>
   <div class="hermes-status-info"><p id="hermesStatusMessage" role="status">正在取得資料…</p><p>僅供登入者檢視；來源為預設 profile 的磁碟快照，並非既有對話的實際完整提示。機密遮蔽無法保證涵蓋所有形式。</p></div>
   <div class="hermes-status-layout"><section><h2>文件與 Skills</h2><input id="hermesStatusSearch" type="search" placeholder="搜尋文件或技能" aria-label="搜尋文件或技能"><div id="hermesStatusList"></div></section><section><h2 id="hermesStatusDocumentTitle">選擇文件</h2><pre id="hermesStatusContent">選擇文件以檢視。</pre></section></div>
-</dialog>
+</div>
+</div>
 <div id="admin" hidden>
   <div class="admin-shell">
     <header class="admin-head">
-      <strong>管理</strong>
+      <strong>設定</strong>
       <nav class="admin-tabs" role="tablist">
         <button type="button" data-tab="mcp" class="on">MCP 伺服器</button>
         <button type="button" data-tab="skills">Skills</button>
         <button type="button" data-tab="models">模型</button>
+        <button type="button" data-tab="files">檔案管理</button>
+        <button type="button" data-tab="status">Hermes 狀態</button>
       </nav>
       <button id="adminClose" class="icon-btn" type="button" aria-label="關閉"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </header>

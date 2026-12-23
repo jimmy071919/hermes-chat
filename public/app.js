@@ -600,7 +600,7 @@ async function editProject(project, menu) {
     if (!names.length) box.append('無可用項目');
     for (const n of names) { const input = h('input', { type: 'checkbox' }); input.checked = selected.has(n); input.addEventListener('change', () => input.checked ? selected.add(n) : selected.delete(n)); box.append(h('label', {}, input, ' ' + n)); }
   }
-  const controls = $('#fileManagerControls'), filesBody = $('#managerFilesBody'), originalManager = $('#fileManagerDialog');
+  const controls = $('#fileManagerControls'), filesBody = $('#managerFilesBody'), originalManager = $('#fileManagerPane');
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -1109,7 +1109,7 @@ function initManagedFiles(projectId = null) {
   renderManagedFiles(); refreshManagedFiles();
 }
 function openFileManager(projectId = null) {
-  initManagedFiles(projectId); closeSidebarMobile(); $('#fileManagerDialog').showModal();
+  openAdmin('files', projectId);
 }
 function visibleManagedFiles() {
   const q = $('#fileSearch').value.trim().toLowerCase(), kind = $('#fileKind').value;
@@ -1123,7 +1123,7 @@ async function refreshManagedFiles() {
     managedFiles = result.files || [];
     const present = new Set(managedFiles.map(f => f.path));
     selectedFiles = new Set([...selectedFiles].filter(p => present.has(p)));
-    if ($('#fileManagerDialog').open || document.querySelector('.project-popover[open]')) renderManagedFiles();
+    if ((!$('#admin').hidden && $('#adminBody').contains($('#managerFilesBody'))) || document.querySelector('.project-popover[open]')) renderManagedFiles();
   } catch (e) { toast('讀取檔案失敗：' + e.message); }
 }
 function renderManagedFiles() {
@@ -1212,7 +1212,6 @@ function bind() {
   });
   $('#scrim').addEventListener('click', closeSidebarMobile);
   $('#filesBtn').addEventListener('click', () => { const p = $('#filesPanel'); p.hidden = !p.hidden; if (!p.hidden) { renderFiles(); refreshFiles(); } });
-  $('#manageFiles').addEventListener('click', () => openFileManager());
   $('#projectUpload').addEventListener('click', () => $('#projectUploadInput').click());
   $('#projectUploadInput').addEventListener('change', async e => {
     const projectId = managerProject, files = [...e.target.files]; e.target.value = '';
@@ -1224,9 +1223,7 @@ function bind() {
     $('#projectUpload').disabled = false; toast(failed ? `${failed} 個檔案上傳失敗` : `已上傳 ${files.length} 個檔案`);
     if (managerProject === projectId) refreshManagedFiles();
   });
-  $('#closeManager').addEventListener('click', () => $('#fileManagerDialog').close());
   $('#refreshManager').addEventListener('click', refreshManagedFiles);
-  $('#fileManagerDialog').addEventListener('click', e => { if (e.target === $('#fileManagerDialog')) $('#fileManagerDialog').close(); });
   $('#fileSearch').addEventListener('input', renderManagedFiles);
   $('#fileKind').addEventListener('change', renderManagedFiles);
   $('#fileSelectAll').addEventListener('click', () => { visibleManagedFiles().forEach(f => selectedFiles.add(f.path)); renderManagedFiles(); });

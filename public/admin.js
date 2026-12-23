@@ -1,7 +1,7 @@
 /* Hermes Chat — MCP & Skills management (talks to the Hermes dashboard via /api/admin/*) */
 'use strict';
 
-const A = { tab: 'mcp', skillsView: 'installed', skills: null, mcp: null, catalog: null, status: null };
+const A = { tab: 'mcp', filesProject: null, renderVersion: 0, skillsView: 'installed', skills: null, mcp: null, catalog: null, status: null };
 const adm = (path, opts) => api(`/api/admin${path}`, opts);
 const jbody = (o) => JSON.stringify(o);
 
@@ -43,18 +43,25 @@ async function followAction(name, logEl) {
 }
 
 // ---------- shell ----------
-async function openAdmin() {
+async function openAdmin(tab, filesProject = null) {
+  if (typeof tab === 'string') { A.tab = tab; A.filesProject = filesProject; }
   $('#admin').hidden = false; closeSidebarMobile();
   renderAdmin();
 }
-function closeAdmin() { $('#admin').hidden = true; }
+function closeAdmin() { $('#admin').hidden = true; A.renderVersion++; $('#settingsPanes').append($('#fileManagerPane'), $('#hermesStatusPane')); hermesStatus.deactivate(); }
 
 async function renderAdmin() {
-  document.querySelectorAll('.admin-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === A.tab));
+  const version = ++A.renderVersion;
+  document.querySelectorAll('#admin .admin-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === A.tab));
+  $('#settingsPanes').append($('#fileManagerPane'), $('#hermesStatusPane'));
+  if (A.tab !== 'status') hermesStatus.deactivate();
   const body = $('#adminBody'); body.innerHTML = '';
+  if (A.tab === 'files') { body.append($('#fileManagerPane')); initManagedFiles(A.filesProject); return; }
+  if (A.tab === 'status') { body.append($('#hermesStatusPane')); hermesStatus.activate(); return; }
   if (!A.status) {
     body.append(h('div', { class: 'admin-empty' }, '連線到 Hermes dashboard…'));
     try { A.status = await api('/api/admin/status'); } catch (e) { A.status = { configured: false, error: e.message }; }
+    if (version !== A.renderVersion) return;
     body.innerHTML = '';
   }
   if (!A.status.configured || !A.status.reachable) return body.append(setupHelp());
@@ -418,9 +425,10 @@ function skillNew(box) {
 }
 
 // ---------- wiring ----------
-$('#adminBtn').addEventListener('click', openAdmin);
+$('#adminBtn').addEventListener('click', () => openAdmin());
 $('#adminClose').addEventListener('click', closeAdmin);
-document.querySelectorAll('.admin-tabs button').forEach((b) => b.addEventListener('click', () => { A.tab = b.dataset.tab; renderAdmin(); }));
+document.querySelectorAll('#admin .admin-tabs button').forEach((b) => b.addEventListener('click', () => { A.tab = b.dataset.tab; A.filesProject = null; renderAdmin(); }));
+if (location.hash === '#hermes-status') { history.replaceState(null, '', location.pathname + location.search); openAdmin('status'); }
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;

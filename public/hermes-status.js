@@ -2,9 +2,9 @@
 
 (() => {
   const el = id => document.getElementById(id);
-  const dialog = el('hermesStatusDialog'), list = el('hermesStatusList'), search = el('hermesStatusSearch');
+  const list = el('hermesStatusList'), search = el('hermesStatusSearch');
   const status = el('hermesStatusMessage'), title = el('hermesStatusDocumentTitle'), content = el('hermesStatusContent');
-  let items = [], selected = '', requestVersion = 0;
+  let items = [], selected = '', requestVersion = 0, active = false;
   const tree = () => ({ folders: new Map(), files: [], count: 0 });
   function draw() {
     const query = search.value.trim().toLowerCase(), root = tree();
@@ -45,7 +45,7 @@
       const response = await fetch('/api/hermes-inspect', { credentials: 'same-origin', cache: 'no-store' });
       if (!response.ok) throw new Error(`無法讀取 Hermes 資料（HTTP ${response.status}）。`);
       const data = await response.json();
-      if (version !== requestVersion || !dialog.open) return;
+      if (version !== requestVersion || !active) return;
       items = [{ path: 'Hermes 設定與文件/設定（白名單與遮蔽）', text: JSON.stringify(data.config, null, 2) }];
       for (const doc of data.documents || []) items.push({ path: `Hermes 設定與文件/${doc.name}`, text: doc.content });
       for (const doc of [...(data.skills || []), ...(data.references || [])]) items.push({ path: `Skills/${doc.path}`, text: doc.content });
@@ -55,16 +55,13 @@
       else { selected = ''; title.textContent = '選擇文件'; content.textContent = '選擇文件以檢視。'; }
       draw();
     } catch (error) {
-      if (version !== requestVersion || !dialog.open) return;
+      if (version !== requestVersion || !active) return;
       items = []; selected = ''; list.textContent = ''; title.textContent = '選擇文件'; content.textContent = '選擇文件以檢視。'; status.textContent = error.message;
     }
   }
-  function open() { if (dialog.open) return; closeSidebarMobile(); dialog.showModal(); refresh(); }
-  el('hermesStatusOpen').addEventListener('click', open);
-  el('hermesStatusClose').addEventListener('click', () => dialog.close());
+  function activate() { if (active) return; active = true; refresh(); }
+  function deactivate() { if (!active) return; active = false; requestVersion++; items = []; selected = ''; list.textContent = ''; content.textContent = ''; }
   el('hermesStatusRefresh').addEventListener('click', refresh);
   search.addEventListener('input', draw);
-  dialog.addEventListener('close', () => { requestVersion++; items = []; selected = ''; list.textContent = ''; content.textContent = ''; });
-  dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
-  if (location.hash === '#hermes-status') { history.replaceState(null, '', location.pathname + location.search); open(); }
+  window.hermesStatus = { activate, deactivate };
 })();
