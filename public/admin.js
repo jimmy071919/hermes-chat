@@ -58,6 +58,7 @@ async function renderAdmin() {
   const body = $('#adminBody'); body.innerHTML = '';
   if (A.tab === 'files') { body.append($('#fileManagerPane')); initManagedFiles(A.filesProject); return; }
   if (A.tab === 'status') { body.append($('#hermesStatusPane')); hermesStatus.activate(); return; }
+  if (A.tab === 'pets') return renderPets(body);
   if (!A.status) {
     body.append(h('div', { class: 'admin-empty' }, '連線到 Hermes dashboard…'));
     try { A.status = await api('/api/admin/status'); } catch (e) { A.status = { configured: false, error: e.message }; }
@@ -66,6 +67,80 @@ async function renderAdmin() {
   }
   if (!A.status.configured || !A.status.reachable) return body.append(setupHelp());
   if (A.tab === 'mcp') renderMcp(body); else if (A.tab === 'models') renderModels(body); else renderSkills(body);
+}
+
+async function petUpload(url, file, method) {
+  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+  if (r.status === 401) { location.href = '/login'; throw new Error('login required'); }
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d?.error?.message || `HTTP ${r.status}`);
+  return d;
+}
+function pickAseprite() {
+  return new Promise((resolve) => {
+    const input = h('input', { type: 'file', accept: '.aseprite,.ase', hidden: true });
+    input.addEventListener('change', () => { resolve(input.files[0] || null); input.remove(); });
+    document.body.append(input); input.click();
+  });
+}
+async function petsChanged() { await loadPets(); if (!$('#admin').hidden && A.tab === 'pets') renderAdmin(); }
+async function setPetHidden(id, hide) {
+  const next = new Set(hiddenPets); hide ? next.add(id) : next.delete(id);
+  if (Object.keys(PETS).every((k) => next.has(k))) { toast('至少要保留一隻顯示的寵物'); return petsChanged(); }
+  try { await api('/api/pets/hidden', { method: 'PUT', body: jbody({ hidden: [...next] }) }); } catch (e) { toast('更新失敗：' + e.message); }
+  await petsChanged();
+}
+async function renderPets(body) {
+  const version = A.renderVersion;
+  await loadPets();
+  if (version !== A.renderVersion) return;
+  const name = h('input', { type: 'text', placeholder: '寵物名稱', maxlength: '40', 'aria-label': '寵物名稱' });
+  const fileInput = h('input', { type: 'file', accept: '.aseprite,.ase', 'aria-label': 'Aseprite 檔案' });
+  fileInput.addEventListener('change', () => { const f = fileInput.files[0]; if (f && !name.value.trim()) name.value = f.name.replace(/\.(aseprite|ase)$/i, '').slice(0, 40); });
+  const upload = btn('上傳', () => busy(upload, async () => {
+    const f = fileInput.files[0];
+    if (!f) { toast('請選擇 Aseprite 檔案'); return; }
+    if (!name.value.trim()) { name.focus(); return; }
+    try { const p = await petUpload(`/api/pets?name=${encodeURIComponent(name.value.trim())}`, f, 'POST'); toast(`已新增 ${p.name}`); await petsChanged(); }
+    catch (e) { toast('上傳失敗：' + e.message); }
+  }), 'primary');
+  const list = h('div', { class: 'cards' });
+  body.append(
+    h('div', { class: 'admin-note' }, h('span', {}, '上傳 .aseprite／.ase 檔，會自動轉成動畫。若檔案有名為「idle」的標籤，只使用該段影格，否則使用全部影格；隱藏的圖層不會顯示。原始檔會保留，可隨時下載。')),
+    h('div', { class: 'section-head' }, h('h3', {}, '新增寵物')),
+    h('div', { class: 'pet-upload' }, name, fileInput, upload),
+    h('div', { class: 'section-head' }, h('h3', {}, '現有寵物')),
+    list);
+  for (const [id, pet] of Object.entries(PETS)) {
+    const shown = !hiddenPets.has(id), meta = pet.meta;
+    const actions = [];
+    if (shown && id !== selectedPet) actions.push(btn('設為目前寵物', () => selectPet(id) || renderAdmin(), 'ghost'));
+    if (pet.custom) {
+      actions.push(btn('重新命名', async () => {
+        const n = await askDialog('重新命名', '輸入新的寵物名稱。', '名稱', '儲存', pet.name);
+        if (!n) return;
+        try { await api(`/api/pets/${id}`, { method: 'PATCH', body: jbody({ name: n }) }); await petsChanged(); } catch (e) { toast('更新失敗：' + e.message); }
+      }, 'ghost'));
+      const replace = btn('更換檔案', async () => {
+        const f = await pickAseprite();
+        if (!f) return;
+        await busy(replace, async () => { try { await petUpload(`/api/pets/${id}/source`, f, 'PUT'); toast('已更換'); await petsChanged(); } catch (e) { toast('更換失敗：' + e.message); } });
+      }, 'ghost');
+      actions.push(replace, h('a', { class: 'abtn ghost', href: `/api/pets/${id}/source.aseprite`, download: '' }, '下載原始檔'));
+      actions.push(btn('刪除', async () => {
+        if (!(await askDialog('刪除寵物', `刪除「${pet.name}」？原始檔會保留在伺服器資料夾。`, null, '刪除'))) return;
+        try { await api(`/api/pets/${id}`, { method: 'DELETE' }); toast('已刪除'); await petsChanged(); } catch (e) { toast('刪除失敗：' + e.message); }
+      }, 'danger'));
+    }
+    list.append(h('div', { class: 'card pet-card' + (shown ? '' : ' off') },
+      h('img', { src: pet.gif, alt: '', class: 'pet-thumb' }),
+      h('div', { class: 'pet-card-main' },
+        h('div', { class: 'card-top' },
+          h('div', { class: 'card-title' }, h('b', {}, pet.name), pill(pet.custom ? '自訂' : '內建'), id === selectedPet ? pill('目前', 'ok') : null),
+          toggleSwitch(shown, (on) => setPetHidden(id, !on), { title: '顯示在寵物選單' })),
+        meta ? h('div', { class: 'card-sub' }, `${meta.width}×${meta.height} · ${meta.frames} 影格 · 更新於 ${new Date(meta.updated).toLocaleString()}`) : null,
+        actions.length ? h('div', { class: 'card-actions' }, actions) : null)));
+  }
 }
 
 function setupHelp() {

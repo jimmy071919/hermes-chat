@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Readable, Transform } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { convertAseprite } from './pets.mjs';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -195,6 +196,39 @@ const linksRoot = path.join(CFG.dataDir, 'session-projects');
 fs.mkdirSync(projectsRoot, { recursive: true });
 fs.mkdirSync(linksRoot, { recursive: true });
 const PROJECT_ID_RE = /^[a-f0-9]{32}$/;
+const petsRoot = path.join(CFG.dataDir, 'pets');
+fs.mkdirSync(petsRoot, { recursive: true });
+const PET_ID_RE = /^c_[a-f0-9]{16}$/;
+const petSettingsFile = path.join(petsRoot, 'settings.json');
+function petDir(id) {
+  if (!PET_ID_RE.test(id || '')) throw Object.assign(new Error('bad pet id'), { status: 400 });
+  const dir = path.join(petsRoot, id);
+  if (!fs.existsSync(path.join(dir, 'meta.json')) || fs.existsSync(path.join(dir, '.deleted'))) throw Object.assign(new Error('pet not found'), { status: 404 });
+  return dir;
+}
+function listPets() {
+  const out = [];
+  for (const id of fs.readdirSync(petsRoot)) {
+    if (!PET_ID_RE.test(id) || fs.existsSync(path.join(petsRoot, id, '.deleted'))) continue;
+    try { out.push(JSON.parse(fs.readFileSync(path.join(petsRoot, id, 'meta.json'), 'utf8'))); } catch {}
+  }
+  return out.sort((a, b) => a.created - b.created);
+}
+function petSettings() {
+  try { const s = JSON.parse(fs.readFileSync(petSettingsFile, 'utf8')); return { hidden: Array.isArray(s.hidden) ? s.hidden : [] }; } catch { return { hidden: [] }; }
+}
+const petName = (v) => typeof v === 'string' && v.trim() && v.trim().length <= 40 ? v.trim() : null;
+function writePet(dir, meta, buf) {
+  let r;
+  try { r = convertAseprite(buf); } catch (e) { throw Object.assign(new Error(e.status ? e.message : '無法解析 Aseprite 檔案：' + e.message), { status: 400 }); }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'source.aseprite'), buf);
+  fs.writeFileSync(path.join(dir, 'idle.gif'), r.gif);
+  fs.writeFileSync(path.join(dir, 'still.png'), r.png);
+  const out = { ...meta, width: r.width, height: r.height, frames: r.frames, updated: Date.now() };
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(out));
+  return out;
+}
 function projectDir(id) {
   if (!PROJECT_ID_RE.test(id || '')) throw Object.assign(new Error('bad project id'), { status: 400 });
   return path.join(projectsRoot, id);
@@ -430,6 +464,43 @@ async function handleApi(req, res, url) {
   if (p === '/api/models') return proxy(req, res, '/v1/models');
   if (p === '/api/model/options' && req.method === 'GET') {
     return proxy(req, res, '/api/model/options' + (url.searchParams.get('refresh') === '1' ? '?refresh=1' : ''));
+  }
+
+  if (p === '/api/pets' && req.method === 'GET') return send(res, 200, { pets: listPets(), ...petSettings() });
+  if (p === '/api/pets' && req.method === 'POST') {
+    const name = petName(url.searchParams.get('name'));
+    if (!name) return send(res, 400, { error: { message: '請輸入 1–40 字的名稱' } });
+    const buf = await readBody(req, 20 * 1024 * 1024);
+    const id = 'c_' + crypto.randomBytes(8).toString('hex');
+    return send(res, 201, writePet(path.join(petsRoot, id), { id, name, created: Date.now() }, buf));
+  }
+  if (p === '/api/pets/hidden' && req.method === 'PUT') {
+    const body = await readJson(req);
+    if (!Array.isArray(body.hidden) || body.hidden.length > 500 || !body.hidden.every((v) => typeof v === 'string' && /^[a-z0-9_]{1,64}$/.test(v))) return send(res, 400, { error: { message: 'invalid hidden list' } });
+    fs.writeFileSync(petSettingsFile, JSON.stringify({ ...petSettings(), hidden: [...new Set(body.hidden)] }));
+    return send(res, 200, petSettings());
+  }
+  if ((m = p.match(/^\/api\/pets\/([^/]+)$/)) && ['PATCH', 'DELETE'].includes(req.method)) {
+    const dir = petDir(m[1]), meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
+    if (req.method === 'DELETE') { fs.writeFileSync(path.join(dir, '.deleted'), new Date().toISOString()); return send(res, 200, { deleted: true }); }
+    const name = petName((await readJson(req)).name);
+    if (!name) return send(res, 400, { error: { message: '請輸入 1–40 字的名稱' } });
+    const out = { ...meta, name };
+    fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify(out));
+    return send(res, 200, out);
+  }
+  if ((m = p.match(/^\/api\/pets\/([^/]+)\/source$/)) && req.method === 'PUT') {
+    const dir = petDir(m[1]), meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
+    return send(res, 200, writePet(dir, meta, await readBody(req, 20 * 1024 * 1024)));
+  }
+  if ((m = p.match(/^\/api\/pets\/([^/]+)\/(idle\.gif|still\.png|source\.aseprite)$/)) && req.method === 'GET') {
+    const dir = petDir(m[1]), fp = path.join(dir, m[2]);
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
+    const st = await fsp.stat(fp);
+    const headers = { 'Content-Type': m[2].endsWith('.gif') ? 'image/gif' : m[2].endsWith('.png') ? 'image/png' : 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+    if (m[2] === 'source.aseprite') headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(meta.name + '.aseprite')}`;
+    res.writeHead(200, headers);
+    return pipeline(fs.createReadStream(fp), res).catch(() => {});
   }
 
   if (p === '/api/projects' && req.method === 'GET') {

@@ -303,6 +303,8 @@ const PET_REACTIONS = {
   dog: ['汪！來玩吧！', '摸摸頭～', '尾巴搖呀搖！'],
   penguin: ['啾！你好呀！', '一起去滑冰嗎？', '企鵝敬禮！'],
 };
+const BUILTIN_PETS = new Set(Object.keys(PETS));
+let hiddenPets = new Set();
 let selectedPet = 'ditto', petPickerOpen = false, petMessage = '', petTimer = 0;
 const petReactionIndex = {};
 function setPetAsset(id) {
@@ -318,6 +320,7 @@ function renderPetPicker() {
   const picker = $('#petPicker');
   picker.innerHTML = '';
   for (const [id, pet] of Object.entries(PETS)) {
+    if (hiddenPets.has(id)) continue;
     picker.append(h('button', { type: 'button', class: 'pet-option', 'aria-pressed': String(id === selectedPet), onclick: () => selectPet(id) }, h('img', { src: pet.still, alt: '' }), h('span', {}, pet.name)));
   }
 }
@@ -346,7 +349,7 @@ function selectPet(id) {
 }
 function reactToPet() {
   if (petPickerOpen) closePetPicker();
-  const reactions = PET_REACTIONS[selectedPet] || [];
+  const reactions = PET_REACTIONS[selectedPet] || [`${PETS[selectedPet]?.name || ''}來囉！`, '一起加油！', '摸摸～'];
   if (!reactions.length) return;
   const index = petReactionIndex[selectedPet] || 0;
   petReactionIndex[selectedPet] = (index + 1) % reactions.length;
@@ -361,6 +364,18 @@ function initPet() {
   $('#petPickerButton').addEventListener('click', togglePetPicker);
   document.addEventListener('click', (event) => { if (!$('#petCompanion').contains(event.target)) closePetPicker(); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closePetPicker(); });
+}
+async function loadPets() {
+  let d;
+  try { d = await api('/api/pets'); } catch { return; }
+  for (const id of Object.keys(PETS)) if (!BUILTIN_PETS.has(id)) delete PETS[id];
+  for (const p of d.pets || []) PETS[p.id] = { name: p.name, custom: true, meta: p, gif: `/api/pets/${p.id}/idle.gif?v=${p.updated}`, still: `/api/pets/${p.id}/still.png?v=${p.updated}` };
+  hiddenPets = new Set((d.hidden || []).filter((id) => PETS[id]));
+  const visible = Object.keys(PETS).filter((id) => !hiddenPets.has(id));
+  const saved = LS.get('hc.pet');
+  selectedPet = PETS[saved] && !hiddenPets.has(saved) ? saved : visible.includes(selectedPet) ? selectedPet : visible[0] || 'ditto';
+  setPetAsset(selectedPet);
+  renderPetPicker();
 }
 function setPetState(state, message, duration = 0) {
   const pet = $('#petCompanion'), bubble = $('#petBubble');
@@ -1335,6 +1350,7 @@ function bind() {
 
 async function init() {
   initPet();
+  loadPets();
   setPetState('idle', '點我互動・爪印換寵物', 3200);
   bind();
   try { S.config = await api('/api/config'); } catch {}
