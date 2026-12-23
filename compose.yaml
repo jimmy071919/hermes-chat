@@ -15,6 +15,7 @@ services:
       # Same absolute path as on the host, so Hermes can read uploads and write outputs
       # that this container serves for download.
       DATA_DIR: ${DATA_PATH:?set DATA_PATH in .env}
+      HERMES_INSPECT_FILE: ${HERMES_INSPECT_FILE:-}
       DOWNLOAD_ROOTS: ${HOME}
     volumes:
       # Read-only: Hermes .env, optional dashboard token file, and files Hermes writes anywhere

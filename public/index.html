@@ -23,13 +23,19 @@
     <div class="side-search">
       <input id="search" type="search" placeholder="搜尋聊天…" autocomplete="off">
     </div>
-    <div id="sessFilter" class="sess-filter" role="tablist" aria-label="篩選聊天">
-      <button type="button" data-f="all" class="on">全部</button>
-      <button type="button" data-f="web">網頁</button>
-      <button type="button" data-f="xiaozhi">小智</button>
+    <div class="manage-heading"><button id="manageSessions" type="button">管理聊天</button></div>
+    <div id="batchControls" class="batch-controls" hidden>
+      <span id="batchCount" role="status"></span>
+      <button id="batchAll" type="button">全選目前顯示</button>
+      <button id="batchClear" type="button">清除選取</button>
+      <button id="batchDelete" type="button" class="danger">刪除</button>
+      <button id="batchCancel" type="button">取消</button>
     </div>
-    <label class="side-toggle"><input type="checkbox" id="showAll"> 顯示所有來源 (CLI / Telegram…)</label>
+    <div class="project-heading"><span>專案</span><button id="projectCreate" type="button" aria-label="建立專案" title="建立專案">＋</button></div>
+    <div id="projectList" aria-label="專案清單"></div>
     <nav id="sessionList" aria-label="聊天紀錄"></nav>
+    <button id="manageFiles" class="side-admin" type="button">檔案管理</button>
+    <button id="hermesStatusOpen" class="side-admin" type="button">Hermes 狀態</button>
     <button id="adminBtn" class="side-admin" type="button">
       <svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       <span>管理（MCP／Skills／模型）</span>
@@ -62,6 +68,7 @@
               <button type="button" data-v="">自動</button><button type="button" data-v="low">低</button><button type="button" data-v="medium">中</button><button type="button" data-v="high">高</button>
             </div>
           </div>
+          <div class="mm-empty">選擇會作為下次訊息的請求；Hermes 的工作階段設定或備援可能優先。</div>
           <div id="modelList" class="mm-list" role="listbox"></div>
         </div>
       </div>
@@ -74,6 +81,8 @@
         </button>
       </div>
     </header>
+
+    <div id="projectContext" hidden><div><span>專案</span><strong id="projectContextName"></strong></div><div><button id="projectContextFiles" type="button">檔案</button></div></div>
 
     <section id="chat">
       <div id="empty" class="empty">
@@ -101,6 +110,19 @@
       </form>
       <div class="hint">Hermes 會使用工具並可能出錯，請檢查重要資訊。Enter 送出 · Shift+Enter 換行</div>
     </footer>
+    <div id="petCompanion" class="pet-companion" data-state="idle">
+      <div id="petPicker" class="pet-picker" role="group" aria-label="選擇顯示的寵物" hidden></div>
+      <div id="petBubble" class="pet-bubble" role="status" aria-live="polite" hidden></div>
+      <button id="petButton" class="pet-button" type="button" aria-label="和寵物互動" title="和寵物互動">
+        <picture class="pet-sprite" aria-hidden="true">
+          <source id="petStill" media="(prefers-reduced-motion: reduce)" srcset="/assets/ditto-static.png">
+          <img id="petImage" src="/assets/ditto-idle.gif" alt="" width="117" height="96">
+        </picture>
+      </button>
+      <button id="petPickerButton" class="pet-picker-trigger" type="button" aria-label="更換寵物" aria-haspopup="true" aria-controls="petPicker" aria-expanded="false" title="更換寵物">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="16" rx="4.5" ry="3.5"/><ellipse cx="6.5" cy="9" rx="2" ry="2.6"/><ellipse cx="11" cy="6" rx="2" ry="2.6"/><ellipse cx="15.5" cy="6" rx="2" ry="2.6"/><ellipse cx="19" cy="9" rx="2" ry="2.6"/></svg>
+      </button>
+    </div>
     <div id="dropOverlay"><div>放開以上傳檔案</div></div>
   </main>
 
@@ -113,6 +135,28 @@
     <div id="filesBody"></div>
   </aside>
 </div>
+<dialog id="fileManagerDialog" aria-labelledby="fileManagerTitle">
+  <div class="panel-head">
+    <strong id="fileManagerTitle">檔案管理</strong>
+    <button id="refreshManager" class="icon-btn" type="button" title="重新整理" aria-label="重新整理">↻</button>
+    <button id="closeManager" class="icon-btn" type="button" aria-label="關閉">✕</button>
+  </div>
+    <div id="fileManagerControls">
+      <input id="fileSearch" type="search" placeholder="搜尋檔名或來源" aria-label="搜尋檔案">
+      <select id="fileKind" aria-label="檔案類型"><option value="">全部檔案</option><option value="upload">上傳附件</option><option value="output">Hermes 產出</option></select>
+      <div id="fileSummary" role="status"></div>
+      <button id="projectUpload" class="abtn" type="button" hidden>上傳專案檔案</button><input id="projectUploadInput" type="file" multiple hidden>
+      <button id="fileSelectAll" class="abtn" type="button">全選目前顯示</button>
+      <button id="fileDelete" class="abtn danger" type="button">刪除已選</button>
+      <div class="note">專案檔案可能由多個聊天共用；刪除後無法復原。</div>
+    </div>
+    <div id="managerFilesBody"></div>
+</dialog>
+<dialog id="hermesStatusDialog" aria-labelledby="hermesStatusTitle">
+  <div class="panel-head"><strong id="hermesStatusTitle">Hermes 狀態</strong><button id="hermesStatusRefresh" class="icon-btn" type="button" aria-label="重新整理">↻</button><button id="hermesStatusClose" class="icon-btn" type="button" aria-label="關閉">✕</button></div>
+  <div class="hermes-status-info"><p id="hermesStatusMessage" role="status">正在取得資料…</p><p>僅供登入者檢視；來源為預設 profile 的磁碟快照，並非既有對話的實際完整提示。機密遮蔽無法保證涵蓋所有形式。</p></div>
+  <div class="hermes-status-layout"><section><h2>文件與 Skills</h2><input id="hermesStatusSearch" type="search" placeholder="搜尋文件或技能" aria-label="搜尋文件或技能"><div id="hermesStatusList"></div></section><section><h2 id="hermesStatusDocumentTitle">選擇文件</h2><pre id="hermesStatusContent">選擇文件以檢視。</pre></section></div>
+</dialog>
 <div id="admin" hidden>
   <div class="admin-shell">
     <header class="admin-head">
@@ -135,6 +179,7 @@
 <script src="/vendor/purify.min.js"></script>
 <script src="/vendor/highlight.min.js"></script>
 <script src="/app.js"></script>
+<script src="/hermes-status.js"></script>
 <script src="/admin.js"></script>
 </body>
 </html>

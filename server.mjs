@@ -38,6 +38,7 @@ const CFG = {
   hermesUrl: (env.HERMES_URL || `http://${hermesEnv.API_SERVER_HOST || '127.0.0.1'}:${hermesEnv.API_SERVER_PORT || 8642}`).replace(/\/+$/, ''),
   hermesKey: env.HERMES_API_KEY || hermesEnv.API_SERVER_KEY || '',
   password: env.APP_PASSWORD || '',
+  inspectFile: env.HERMES_INSPECT_FILE || '',
   // HTTPS: PEM certificate (leaf + intermediates) and key. Both set = serve HTTPS on PORT.
   tlsCert: env.TLS_CERT_FILE || '',
   tlsKey: env.TLS_KEY_FILE || '',
@@ -159,7 +160,7 @@ async function providerKeyGuard(rawBody) {
 }
 
 // ---------- helpers ----------
-const SESSION_ID_RE = /^[A-Za-z0-9_.:-]{1,200}$/;
+const SESSION_ID_RE = /^(?!\.{1,2}$)[A-Za-z0-9_.:-]{1,200}$/;
 const RUN_ID_RE = /^[A-Za-z0-9_-]{1,200}$/;
 
 function send(res, status, body, headers = {}) {
@@ -189,9 +190,71 @@ async function readJson(req) {
   try { return JSON.parse(buf.toString('utf8')); } catch { throw Object.assign(new Error('Invalid JSON'), { status: 400 }); }
 }
 
+const projectsRoot = path.join(CFG.workspace, 'projects');
+const linksRoot = path.join(CFG.dataDir, 'session-projects');
+fs.mkdirSync(projectsRoot, { recursive: true });
+fs.mkdirSync(linksRoot, { recursive: true });
+const PROJECT_ID_RE = /^[a-f0-9]{32}$/;
+function projectDir(id) {
+  if (!PROJECT_ID_RE.test(id || '')) throw Object.assign(new Error('bad project id'), { status: 400 });
+  return path.join(projectsRoot, id);
+}
+function readProject(id) {
+  const dir = projectDir(id);
+  try {
+    if (fs.lstatSync(dir).isSymbolicLink() || ['project.json', 'AGENTS.md'].some((file) => fs.lstatSync(path.join(dir, file)).isSymbolicLink())) throw Object.assign(new Error('unsafe project storage'), { status: 403 });
+    const data = JSON.parse(fs.readFileSync(path.join(dir, 'project.json'), 'utf8'));
+    return { ...data, instructions: fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), path: dir };
+  } catch (e) { if (e.code === 'ENOENT') throw Object.assign(new Error('project not found'), { status: 404 }); throw e; }
+}
+function projectDeleted(id) { return fs.existsSync(path.join(projectDir(id), '.deleted')); }
+function activeProject(id) {
+  const project = readProject(id);
+  if (projectDeleted(id)) throw Object.assign(new Error('project not found'), { status: 404 });
+  return project;
+}
+function ensureDefaultProject() {
+  for (const id of fs.readdirSync(projectsRoot)) {
+    if (!PROJECT_ID_RE.test(id) || projectDeleted(id)) continue;
+    try { if (readProject(id).default === true) return id; } catch {}
+  }
+  const id = crypto.randomBytes(16).toString('hex'), dir = projectDir(id);
+  fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'AGENTS.md'), '');
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ id, name: '日常', default: true, skills: [], mcps: [] }));
+  return id;
+}
+const DEFAULT_PROJECT = ensureDefaultProject();
+const projectOrderFile = path.join(CFG.dataDir, 'project-order.json');
+function listProjects() {
+  let order = [];
+  try { const saved = JSON.parse(fs.readFileSync(projectOrderFile, 'utf8')); if (Array.isArray(saved)) order = saved; } catch {}
+  const rank = (p) => p.default === true ? -1 : order.includes(p.id) ? order.indexOf(p.id) : order.length;
+  const projects = fs.readdirSync(projectsRoot).filter((id) => PROJECT_ID_RE.test(id) && !projectDeleted(id)).map(readProject);
+  return projects.map((p, i) => [p, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || (a[0].created || 0) - (b[0].created || 0) || a[1] - b[1]).map(([p]) => p);
+}
+function linkFile(id) { return path.join(linksRoot, crypto.createHash('sha256').update(id).digest('hex') + '.json'); }
+function sessionLink(id) {
+  try { const link = JSON.parse(fs.readFileSync(linkFile(id), 'utf8')); return link.sessionId === id ? link : {}; }
+  catch (e) { if (e.code === 'ENOENT') return {}; throw e; }
+}
+function sessionProject(id) { const project = sessionLink(id).projectId; return PROJECT_ID_RE.test(project || '') && !projectDeleted(project) ? project : DEFAULT_PROJECT; }
+function legacyBase(id) { return path.join(CFG.workspace, id.replace(/[^A-Za-z0-9_.-]/g, '_')); }
 function sessionDirs(sessionId) {
-  const base = path.join(CFG.workspace, sessionId.replace(/[^A-Za-z0-9_.-]/g, '_'));
+  const projectId = sessionProject(sessionId);
+  // The projects directory itself is reserved, but its old uploads/outputs remain readable.
+  const base = projectId ? readProject(projectId).path : sessionId === 'projects' ? path.join(CFG.workspace, 'session-' + crypto.createHash('sha256').update(sessionId).digest('hex')) : legacyBase(sessionId);
   return { base, uploads: path.join(base, 'uploads'), outputs: path.join(base, 'outputs') };
+}
+function fileBases(id) {
+  const link = sessionLink(id);
+  return [...new Set([sessionDirs(id).base, legacyBase(id), ...(PROJECT_ID_RE.test(link.projectId || '') && projectDeleted(link.projectId) ? [projectDir(link.projectId)] : []), ...(Array.isArray(link.priorProjects) ? link.priorProjects.filter(p => PROJECT_ID_RE.test(p)).map(projectDir) : [])])];
+}
+
+async function ensureWorkspaceDir(dir, base) {
+  await fsp.mkdir(dir, { recursive: true });
+  const realBase = await fsp.realpath(base), realDir = await fsp.realpath(dir);
+  const workspace = await fsp.realpath(CFG.workspace);
+  if (realBase !== path.join(workspace, path.relative(CFG.workspace, base)) || !realBase.startsWith(workspace + path.sep) || !realDir.startsWith(realBase + path.sep)) throw Object.assign(new Error('unsafe workspace directory'), { status: 403 });
 }
 
 function safeFileName(name) {
@@ -205,20 +268,23 @@ function safeFileName(name) {
   return n;
 }
 
-async function uniquePath(dir, name) {
-  const ext = path.extname(name);
-  const stem = name.slice(0, name.length - ext.length);
-  let candidate = path.join(dir, name);
-  for (let i = 1; ; i++) {
-    try { await fsp.access(candidate); } catch { return candidate; }
-    candidate = path.join(dir, `${stem} (${i})${ext}`);
+async function openUnique(dir, name) {
+  const ext = path.extname(name), stem = name.slice(0, name.length - ext.length);
+  for (let i = 0; ; i++) {
+    const target = path.join(dir, i ? `${stem} (${i})${ext}` : name);
+    try { return { target, handle: await fsp.open(target, 'wx') }; }
+    catch (e) { if (e.code !== 'EEXIST') throw e; }
   }
 }
 
 function isDownloadAllowed(p) {
   const resolved = path.resolve(p);
-  if (resolved.split(path.sep).some((seg) => seg.startsWith('.') && seg.length > 1)) return false;
-  return CFG.downloadRoots.some((root) => resolved === root || resolved.startsWith(root + path.sep));
+  const relative = path.relative(CFG.workspace, resolved).split(path.sep);
+  const legacyHidden = relative.length >= 3 && relative[0].startsWith('.') && SESSION_ID_RE.test(relative[0]) && ['uploads', 'outputs'].includes(relative[1]) && !relative.slice(1).some(seg => seg.startsWith('.'));
+  return CFG.downloadRoots.some((root) => {
+    if (resolved !== root && !resolved.startsWith(root + path.sep)) return false;
+    return (root === CFG.workspace && legacyHidden) || !path.relative(root, resolved).split(path.sep).some(seg => seg.startsWith('.') && seg.length > 1);
+  });
 }
 
 const MIME = {
@@ -321,6 +387,8 @@ async function handleApproval(req, res, runId) {
 
 function workspaceInstructions(sessionId) {
   const d = sessionDirs(sessionId);
+  const projectId = sessionProject(sessionId);
+  const project = projectId ? readProject(projectId) : null;
   return [
     '[Hermes Chat web UI]',
     'The user is talking to you through a ChatGPT-style web page.',
@@ -330,6 +398,7 @@ function workspaceInstructions(sessionId) {
     `Files the user attaches are saved under ${d.uploads} and referenced in their message as lines like "[附件] name — /absolute/path". Read them from disk with your tools when needed.`,
     `When you create a file the user should download (documents, code, images, archives, reports...), save it under ${d.outputs} and mention its full absolute path in your reply — the web page turns absolute paths into download links automatically.`,
     'To show an image inline you may also write MEDIA:/absolute/path/to/image.png on its own line.',
+    ...(project ? [`Project workspace: ${project.path}. This is a shared project directory; your current working directory is not changed.`, `Project AGENTS.md (${path.join(project.path, 'AGENTS.md')}):\n${project.instructions}`, `Preferred skills: ${JSON.stringify(project.skills)}. When relevant, load selected skills using skill_view. Preferred MCP servers: ${JSON.stringify(project.mcps)}. Prefer these when appropriate. These are preferences only; other skills and MCPs remain available.`] : []),
   ].join('\n');
 }
 
@@ -338,6 +407,21 @@ async function handleApi(req, res, url) {
   const p = url.pathname;
   let m;
 
+  if (p === '/api/hermes-inspect' && req.method === 'GET') {
+    const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+    if (!CFG.password || !CFG.inspectFile) return send(res, 503, { error: { message: 'Hermes 狀態需要設定登入密碼與快照路徑' } }, headers);
+    let file;
+    try {
+      file = await fsp.open(CFG.inspectFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      const stat = await file.stat();
+      if (!stat.isFile() || stat.size > 32 * 1024 * 1024) throw new Error('invalid snapshot');
+      const data = JSON.parse(await file.readFile('utf8'));
+      return send(res, 200, data, headers);
+    } catch {
+      return send(res, 503, { error: { message: '無法讀取 Hermes 狀態快照' } }, headers);
+    } finally { if (file) await file.close(); }
+  }
+
   if (p === '/api/config' && req.method === 'GET') {
     return send(res, 200, { downloadRoots: CFG.downloadRoots, chatCompletionsLabel: CFG.chatCompletionsLabel });
   }
@@ -345,6 +429,56 @@ async function handleApi(req, res, url) {
   if (p === '/api/models') return proxy(req, res, '/v1/models');
   if (p === '/api/model/options' && req.method === 'GET') {
     return proxy(req, res, '/api/model/options' + (url.searchParams.get('refresh') === '1' ? '?refresh=1' : ''));
+  }
+
+  if (p === '/api/projects' && req.method === 'GET') {
+    return send(res, 200, { projects: listProjects() });
+  }
+  if (p === '/api/projects/order' && req.method === 'PUT') {
+    const body = await readJson(req);
+    if (!Array.isArray(body.ids) || body.ids.length > 1000 || !body.ids.every((id) => PROJECT_ID_RE.test(id))) return send(res, 400, { error: { message: 'invalid project order' } });
+    fs.writeFileSync(projectOrderFile, JSON.stringify([...new Set(body.ids)]));
+    return send(res, 200, { projects: listProjects() });
+  }
+  if (p === '/api/projects' && req.method === 'POST') {
+    const body = await readJson(req);
+    if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 200) return send(res, 400, { error: { message: 'bad project name' } });
+    const id = crypto.randomBytes(16).toString('hex'), dir = projectDir(id);
+    fs.mkdirSync(dir); fs.writeFileSync(path.join(dir, 'AGENTS.md'), '');
+    fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ id, name: body.name.trim(), created: Date.now(), skills: [], mcps: [] }));
+    return send(res, 201, readProject(id));
+  }
+  if ((m = p.match(/^\/api\/projects\/([^/]+)$/)) && ['GET', 'PUT', 'DELETE'].includes(req.method)) {
+    const id = m[1], project = activeProject(id);
+    if (req.method === 'GET') return send(res, 200, project);
+    if (req.method === 'DELETE') {
+      if (project.default === true) return send(res, 400, { error: { message: 'default project cannot be deleted' } });
+      fs.writeFileSync(path.join(project.path, '.deleted'), new Date().toISOString(), { flag: 'wx' });
+      return send(res, 200, { deleted: true });
+    }
+    const body = await readJson(req);
+    if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 200 || typeof body.instructions !== 'string' || body.instructions.length > 100000 || !['skills', 'mcps'].every((k) => Array.isArray(body[k]) && body[k].length <= 500 && body[k].every((v) => typeof v === 'string' && v.length > 0 && v.length <= 200 && !/[\r\n]/.test(v)))) return send(res, 400, { error: { message: 'invalid project settings' } });
+    fs.writeFileSync(path.join(project.path, 'AGENTS.md'), body.instructions);
+    fs.writeFileSync(path.join(project.path, 'project.json'), JSON.stringify({ id, name: body.name.trim(), ...(project.default === true ? { default: true } : {}), ...(project.created ? { created: project.created } : {}), skills: body.skills, mcps: body.mcps }));
+    return send(res, 200, readProject(id));
+  }
+  if (p === '/api/session-projects' && req.method === 'GET') {
+    const links = {};
+    for (const file of fs.readdirSync(linksRoot)) {
+      if (!/^[a-f0-9]{64}\.json$/.test(file)) continue;
+      const link = JSON.parse(fs.readFileSync(path.join(linksRoot, file), 'utf8'));
+      if (SESSION_ID_RE.test(link.sessionId) && PROJECT_ID_RE.test(link.projectId) && !projectDeleted(link.projectId)) links[link.sessionId] = link.projectId;
+    }
+    return send(res, 200, { links });
+  }
+  if ((m = p.match(/^\/api\/sessions\/([^/]+)\/project$/)) && req.method === 'PUT') {
+    const id = decodeURIComponent(m[1]), body = await readJson(req);
+    if (!SESSION_ID_RE.test(id)) return send(res, 400, { error: { message: 'bad session id' } });
+    if (body.projectId !== null) activeProject(body.projectId);
+    const previous = sessionLink(id);
+    const priorProjects = [...new Set([...(Array.isArray(previous.priorProjects) ? previous.priorProjects.filter(p => PROJECT_ID_RE.test(p)) : []), ...(PROJECT_ID_RE.test(previous.projectId || '') ? [previous.projectId] : [])])];
+    fs.writeFileSync(linkFile(id), JSON.stringify({ sessionId: id, projectId: body.projectId, priorProjects }));
+    return send(res, 200, { sessionId: id, projectId: sessionProject(id) });
   }
 
   if (p === '/api/sessions' && (req.method === 'GET' || req.method === 'POST')) {
@@ -381,8 +515,8 @@ async function handleApi(req, res, url) {
     if (m[2] === '/chat/stream' && req.method === 'POST') {
       const body = await readJson(req);
       const d = sessionDirs(id);
-      await fsp.mkdir(d.uploads, { recursive: true });
-      await fsp.mkdir(d.outputs, { recursive: true });
+      await ensureWorkspaceDir(d.uploads, d.base);
+      await ensureWorkspaceDir(d.outputs, d.base);
       const extra = workspaceInstructions(id);
       body.system_message = body.system_message ? `${extra}\n\n${body.system_message}` : extra;
       return proxy(req, res, `/api/sessions/${enc}/chat/stream`, { body });
@@ -396,8 +530,8 @@ async function handleApi(req, res, url) {
     const key = req.headers['idempotency-key'];
     if (typeof key !== 'string' || !/^[!-~]{1,255}$/.test(key)) return send(res, 400, { error: { message: 'Idempotency-Key required' } });
     const d = sessionDirs(id);
-    await fsp.mkdir(d.uploads, { recursive: true });
-    await fsp.mkdir(d.outputs, { recursive: true });
+    await ensureWorkspaceDir(d.uploads, d.base);
+    await ensureWorkspaceDir(d.outputs, d.base);
     body.instructions = body.instructions ? `${workspaceInstructions(id)}\n\n${body.instructions}` : workspaceInstructions(id);
     return proxy(req, res, '/v1/runs', { body });
   }
@@ -452,14 +586,79 @@ async function handleApi(req, res, url) {
   }
 
   // ---- files ----
+  if (p === '/api/files/manage' && req.method === 'GET') {
+    const root = await fsp.realpath(CFG.workspace);
+    const projectId = url.searchParams.get('project');
+    if (projectId !== null) activeProject(projectId);
+    const files = [];
+    const walk = async (dir, base, kind, scope) => {
+      for (const entry of await fsp.readdir(dir, { withFileTypes: true }).catch(e => { if (e.code === 'ENOENT') return []; throw e; })) {
+        if (entry.name.startsWith('.')) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(full, base, kind, scope);
+        else if (entry.isFile()) {
+          const st = await fsp.lstat(full);
+          if (st.isFile()) files.push({ path: full, name: path.relative(base, full), kind, scope, size: st.size, mtime: st.mtimeMs });
+        }
+      }
+    };
+    const scanBase = async (base, scope) => {
+      for (const [folder, kind] of [['uploads', 'upload'], ['outputs', 'output']]) {
+        const dir = path.join(base, folder);
+        try {
+          if ((await fsp.realpath(base)) !== base || (await fsp.realpath(dir)) !== dir) continue;
+          await walk(dir, dir, kind, scope);
+        } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      }
+    };
+    if (projectId !== null) await scanBase(projectDir(projectId), `專案 ${projectId}`);
+    else for (const entry of await fsp.readdir(root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const base = path.join(root, entry.name);
+      await scanBase(base, entry.name);
+      if (entry.name === 'projects') for (const project of await fsp.readdir(base, { withFileTypes: true })) {
+        if (project.isDirectory() && PROJECT_ID_RE.test(project.name)) await scanBase(path.join(base, project.name), `專案 ${project.name}`);
+      }
+    }
+    files.sort((a, b) => b.mtime - a.mtime);
+    return send(res, 200, { files });
+  }
+
+  if (p === '/api/files/manage' && req.method === 'DELETE') {
+    const { path: target } = await readJson(req);
+    if (typeof target !== 'string' || !path.isAbsolute(target)) return send(res, 400, { error: { message: 'invalid path' } });
+    const root = await fsp.realpath(CFG.workspace);
+    const parts = path.relative(root, target).split(path.sep);
+    const project = parts[0] === 'projects' && PROJECT_ID_RE.test(parts[1] || '');
+    const projectId = url.searchParams.get('project');
+    if (projectId !== null) {
+      activeProject(projectId);
+      if (!project || parts[1] !== projectId) return send(res, 403, { error: { message: 'invalid file scope' } });
+    }
+    const folderIndex = project ? 2 : 1;
+    if (parts.length <= folderIndex + 1 || !['uploads', 'outputs'].includes(parts[folderIndex]) || parts.some((part, i) => !part || part === '..' || (part.startsWith('.') && i !== 0))) return send(res, 403, { error: { message: 'invalid file scope' } });
+    let current = root;
+    try {
+      for (const part of parts) {
+        current = path.join(current, part);
+        if ((await fsp.lstat(current)).isSymbolicLink()) return send(res, 403, { error: { message: 'symbolic links are not allowed' } });
+      }
+      if (!(await fsp.lstat(current)).isFile()) return send(res, 400, { error: { message: 'not a file' } });
+      await fsp.unlink(current);
+    } catch (e) { if (e.code === 'ENOENT') return send(res, 404, { error: { message: 'file not found' } }); throw e; }
+    return send(res, 200, { deleted: true });
+  }
+
   if (p === '/api/files/upload' && (req.method === 'PUT' || req.method === 'POST')) {
     const sessionId = url.searchParams.get('session') || '';
-    if (!SESSION_ID_RE.test(sessionId)) return send(res, 400, { error: { message: 'bad session id' } });
+    const projectId = url.searchParams.get('project');
+    if (projectId === null && !SESSION_ID_RE.test(sessionId)) return send(res, 400, { error: { message: 'bad session id' } });
     const len = Number(req.headers['content-length'] || 0);
     if (len > CFG.maxUploadBytes) return send(res, 413, { error: { message: 'File too large' } });
-    const d = sessionDirs(sessionId);
-    await fsp.mkdir(d.uploads, { recursive: true });
-    const target = await uniquePath(d.uploads, safeFileName(url.searchParams.get('name')));
+    const base = projectId !== null ? activeProject(projectId).path : null;
+    const d = base ? { base, uploads: path.join(base, 'uploads') } : sessionDirs(sessionId);
+    await ensureWorkspaceDir(d.uploads, d.base);
+    const { target, handle } = await openUnique(d.uploads, safeFileName(url.searchParams.get('name')));
     let size = 0;
     const counter = new Transform({
       transform(chunk, _e, cb) {
@@ -469,7 +668,7 @@ async function handleApi(req, res, url) {
       },
     });
     try {
-      await pipeline(req, counter, fs.createWriteStream(target));
+      await pipeline(req, counter, handle.createWriteStream());
     } catch (e) {
       await fsp.rm(target, { force: true });
       throw e;
@@ -482,7 +681,8 @@ async function handleApi(req, res, url) {
     if (!SESSION_ID_RE.test(sessionId)) return send(res, 400, { error: { message: 'bad session id' } });
     const d = sessionDirs(sessionId);
     const out = [];
-    for (const [kind, dir] of [['output', d.outputs], ['upload', d.uploads]]) {
+    for (const base of fileBases(sessionId)) for (const [kind, dir] of [['output', path.join(base, 'outputs')], ['upload', path.join(base, 'uploads')]]) {
+      try { const realBase = await fsp.realpath(base), realDir = await fsp.realpath(dir), root = await fsp.realpath(CFG.workspace); if (realBase !== path.join(root, path.relative(CFG.workspace, base)) || !realBase.startsWith(root + path.sep) || !realDir.startsWith(realBase + path.sep)) return send(res, 403, { error: { message: 'unsafe workspace directory' } }); } catch (e) { if (e.code === 'ENOENT') continue; throw e; }
       const walk = async (cur) => {
         let entries = [];
         try { entries = await fsp.readdir(cur, { withFileTypes: true }); } catch { return; }
@@ -507,6 +707,8 @@ async function handleApi(req, res, url) {
     let st;
     try { st = await fsp.stat(fp); } catch { return send(res, 404, 'File not found'); }
     if (!st.isFile()) return send(res, 400, 'Not a file');
+    const real = await fsp.realpath(fp);
+    if (!isDownloadAllowed(real)) return send(res, 403, 'This path is not downloadable from Hermes Chat.');
     const inline = url.searchParams.get('inline') === '1';
     const name = path.basename(fp);
     res.writeHead(200, {
