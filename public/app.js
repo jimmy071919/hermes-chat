@@ -31,6 +31,7 @@ const S = {
   projects: [], links: {}, project: null,
   current: null,          // session id
   runs: new Map(),
+  skillRefs: [],
   attachments: [],        // { id, file, isImage, preview, modelUrl, status, uploaded, xhr }
   config: { downloadRoots: [] },
   pendingApproval: null,
@@ -869,6 +870,38 @@ function renderAttachments() {
     const inner = a.isImage ? h('img', { src: a.preview, alt: a.file.name }) : fileChip(a.file.name, { size: a.file.size, sub: a.ref ? `專案檔案 · ${fmtSize(a.file.size)}` : a.status === 'error' ? '上傳失敗' : a.status === 'uploading' ? '上傳中…' : fmtSize(a.file.size) });
     box.append(h('div', { class: 'att' + (a.status === 'uploading' ? ' uploading' : ''), title: a.file.name }, inner, rm, prog));
   }
+  for (const name of S.skillRefs) {
+    const rm = h('button', { class: 'x', type: 'button', 'aria-label': '移除', onclick: () => { S.skillRefs = S.skillRefs.filter((n) => n !== name); renderAttachments(); updateSendState(); } }, svg(ICON.x));
+    box.append(h('div', { class: 'att skill-att', title: name }, h('div', { class: 'file-chip' }, h('div', { class: 'ico' }, '技能'), h('div', { class: 'meta' }, h('b', {}, name), h('span', {}, '呼叫技能'))), rm));
+  }
+}
+async function pickSkills() {
+  let skills;
+  try { skills = (await api('/api/admin/api/skills')).filter((s) => s.enabled !== false); } catch (e) { toast('讀取技能失敗：' + e.message); return; }
+  skills.sort((a, b) => a.name.localeCompare(b.name));
+  const picked = new Set(S.skillRefs);
+  const dialog = h('dialog', { class: 'project-dialog ref-dialog', 'aria-label': '呼叫技能' });
+  const search = h('input', { type: 'search', placeholder: '搜尋技能', 'aria-label': '搜尋技能' });
+  const list = h('div', { class: 'ref-list' });
+  const accept = h('button', { type: 'button' }, '加入');
+  const close = () => { if (dialog.open) dialog.close(); dialog.remove(); };
+  const render = () => {
+    list.innerHTML = '';
+    const q = search.value.trim().toLowerCase();
+    const shown = skills.filter((s) => `${s.name} ${s.description || ''} ${s.category || ''}`.toLowerCase().includes(q));
+    for (const s of shown) {
+      const box = h('input', { type: 'checkbox', 'aria-label': '選取 ' + s.name });
+      box.checked = picked.has(s.name);
+      box.addEventListener('change', () => { box.checked ? picked.add(s.name) : picked.delete(s.name); });
+      list.append(h('label', { class: 'managed-file skill-pick' }, box, h('div', { class: 'meta' }, h('b', {}, s.name), h('span', {}, s.description || ''))));
+    }
+    if (!shown.length) list.append(h('div', { class: 'note' }, '沒有符合的技能。'));
+  };
+  accept.addEventListener('click', () => { S.skillRefs = skills.map((s) => s.name).filter((n) => picked.has(n)); close(); renderAttachments(); updateSendState(); $('#input').focus(); });
+  search.addEventListener('input', render);
+  dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  dialog.append(h('h2', {}, '呼叫技能'), h('p', {}, '選取的技能會隨訊息送出，Hermes 會先載入再回答。'), search, list, h('div', { class: 'project-actions' }, h('button', { type: 'button', onclick: close }, '取消'), accept));
+  document.body.append(dialog); render(); dialog.showModal(); search.focus();
 }
 function removeAttachment(a) {
   a.xhr?.abort(); if (a.preview && !a.ref) URL.revokeObjectURL(a.preview);
@@ -975,7 +1008,7 @@ function updateSendState() {
   if (st) { btn.disabled = !!st.monitoring; btn.classList.add('stop'); btn.setAttribute('aria-label', st.monitoring ? '等待已儲存紀錄' : '停止'); return; }
   btn.classList.remove('stop'); btn.setAttribute('aria-label', '送出');
   const uploading = S.attachments.some((a) => a.status === 'uploading' || a.status === 'pending');
-  const has = $('#input').value.trim() || S.attachments.some((a) => a.status === 'done');
+  const has = $('#input').value.trim() || S.attachments.some((a) => a.status === 'done') || S.skillRefs.length;
   btn.disabled = !has || uploading;
 }
 
@@ -984,20 +1017,21 @@ async function send() {
   const input = $('#input');
   const text = input.value.trim();
   const atts = S.attachments.filter((a) => a.status === 'done');
-  if (!text && !atts.length) return;
+  const skillRefs = [...S.skillRefs];
+  if (!text && !atts.length && !skillRefs.length) return;
   if (S.attachments.some((a) => a.status === 'uploading' || a.status === 'pending')) { toast('檔案還在上傳中'); return; }
 
   let sid;
   try { sid = await ensureSession(text || atts[0]?.file.name); } catch (e) { setPetState('error', '聊天沒建立成功', 4000); toast('建立聊天失敗：' + e.message); return; }
 
-  const lines = atts.map((a) => `[附件] ${a.uploaded.name} — ${a.uploaded.path}`);
-  const fullText = [text || (atts.length ? '（請查看附件）' : ''), lines.length ? '\n' + lines.join('\n') : ''].join('\n').trim();
+  const lines = [...skillRefs.map((n) => `[技能] ${n}`), ...atts.map((a) => `[附件] ${a.uploaded.name} — ${a.uploaded.path}`)];
+  const fullText = [text || (atts.length ? '（請查看附件）' : skillRefs.length ? '（請使用指定技能）' : ''), lines.length ? '\n' + lines.join('\n') : ''].join('\n').trim();
   const images = atts.filter((a) => a.isImage && a.modelUrl);
   const message = images.length
     ? [{ type: 'text', text: fullText }, ...images.map((a) => ({ type: 'image_url', image_url: { url: a.modelUrl } }))]
     : fullText;
 
-  input.value = ''; autoResize(); clearAttachments();
+  input.value = ''; autoResize(); clearAttachments(); S.skillRefs = []; renderAttachments();
   const box = $('#messages'); chatEl().classList.add('has-messages');
   box.append(renderUser(message));
   const view = new AssistantView(); box.append(view.el); view.setStreaming(true);
@@ -1225,6 +1259,7 @@ function bind() {
   $('#composer').addEventListener('submit', (e) => { e.preventDefault(); activeRun() ? stopRun() : send(); });
   $('#attachBtn').addEventListener('click', () => $('#fileInput').click());
   $('#refBtn').addEventListener('click', pickProjectFiles);
+  $('#skillBtn').addEventListener('click', pickSkills);
   $('#fileInput').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
   $('#newChat').addEventListener('click', newChat);
   $('#manageSessions').addEventListener('click', () => setSessionManagement(true));
