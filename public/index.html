@@ -77,6 +77,10 @@
           <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           <span id="filesCount" class="badge" hidden></span>
         </button>
+        <button id="agentsBtn" class="icon-btn" title="子 agent 工作狀況" aria-label="子 agent">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4M12 11.5l-6 5M12 11.5l6 5"/></svg>
+          <span id="agentsCount" class="badge" hidden></span>
+        </button>
       </div>
     </header>
 
@@ -139,6 +143,17 @@
     </div>
     <div id="filesBody"></div>
   </aside>
+
+  <aside id="agentsPanel" hidden>
+    <div class="panel-head">
+      <button id="agentsBack" class="icon-btn" type="button" aria-label="返回清單" hidden><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <strong id="agentsTitle">子 agent</strong>
+      <button id="agentsRefresh" class="icon-btn" type="button" title="重新整理" aria-label="重新整理"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></svg></button>
+      <button id="agentsClose" class="icon-btn" type="button" aria-label="關閉"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div id="agentsStatus" class="agents-status" role="status"></div>
+    <div id="agentsBody"></div>
+  </aside>
 </div>
 <div id="settingsPanes" hidden>
 <div id="fileManagerPane">
@@ -189,6 +204,7 @@
 <script src="/vendor/highlight.min.js"></script>
 <script src="/app.js"></script>
 <script src="/hermes-status.js"></script>
+<script src="/subagents.js"></script>
 <script src="/admin.js"></script>
 </body>
 </html>

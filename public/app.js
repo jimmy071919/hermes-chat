@@ -866,8 +866,7 @@ function isInternalDelegationNotice(m) {
     /^\[ASYNC DELEGATION BATCH COMPLETE — deleg_[a-zA-Z0-9]+\]\nA background fan-out unit you dispatched earlier — \d+ subagent\(s\) — has finished;/.test(m.content);
 }
 
-function renderHistory(msgs) {
-  const box = $('#messages');
+function renderHistory(msgs, box = $('#messages')) {
   msgs = [...msgs].sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
   let cur = null; // AssistantView for grouped assistant/tool msgs
   const flush = () => { if (cur) { cur.setText(cur.text); cur.finishTools(); cur = null; } };
@@ -1134,6 +1133,8 @@ async function followRun(st) {
           case 'tool.failed': view.toolEnd(data.tool || data.tool_name, false, data.preview); break;
           case 'approval.request': view.status('等待你的核准…'); if (S.current === st.sid) showApproval(data); break;
           case 'assistant.completed': view.setText(data.content ?? view.text); break;
+          case 'subagent.start':
+          case 'subagent.complete': window.dispatchEvent(new CustomEvent('hermes:subagent', { detail: { sid: st.sid, event: data.event, child: data.child_session_id || null } })); break;
           case 'replay.truncated': view.meta('部分即時紀錄已過期，完成後請查看聊天紀錄'); break;
           case 'run.completed': finished = true; setPetState('celebrate', '答覆完成！', 2600); if (typeof data.output === 'string') view.setText(data.output); break;
           case 'run.interrupted': finished = true; setPetState('error', '這次好像中斷了', 4000); view.error('工作因後端重新啟動而中斷'); break;
