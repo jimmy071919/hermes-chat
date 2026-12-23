@@ -365,6 +365,40 @@ function initPet() {
   document.addEventListener('click', (event) => { if (!$('#petCompanion').contains(event.target)) closePetPicker(); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closePetPicker(); });
 }
+const PET_SCALE_MIN = 0.5, PET_SCALE_MAX = 3;
+function setPetScale(v, save = true) {
+  const scale = Math.round(Math.min(PET_SCALE_MAX, Math.max(PET_SCALE_MIN, Number(v) || 1)) * 100) / 100;
+  $('#petCompanion').style.setProperty('--pet-scale', scale);
+  $('#petResize').setAttribute('aria-valuenow', String(Math.round(scale * 100)));
+  if (save) LS.set('hc.petScale', scale === 1 ? null : scale);
+  for (const el of document.querySelectorAll('.pet-size-input')) { el.value = String(Math.round(scale * 100)); el.nextElementSibling.textContent = `${Math.round(scale * 100)}%`; }
+  return scale;
+}
+const petScale = () => Number(getComputedStyle($('#petCompanion')).getPropertyValue('--pet-scale')) || 1;
+function initPetResize() {
+  const handle = $('#petResize'), companion = $('#petCompanion');
+  setPetScale(LS.get('hc.petScale') || 1, false);
+  let start = null;
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); handle.setPointerCapture(e.pointerId);
+    const r = companion.getBoundingClientRect();
+    start = { x: e.clientX, y: e.clientY, scale: petScale(), w: r.width, h: r.height };
+    companion.classList.add('resizing');
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const grow = Math.max((start.x - e.clientX) / start.w, (e.clientY - start.y) * -1 / start.h);
+    setPetScale(start.scale * (1 + grow), false);
+  });
+  const end = () => { if (!start) return; start = null; companion.classList.remove('resizing'); setPetScale(petScale()); };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  handle.addEventListener('dblclick', () => setPetScale(1));
+  handle.addEventListener('keydown', (e) => {
+    const step = { ArrowUp: 0.1, ArrowRight: 0.1, ArrowDown: -0.1, ArrowLeft: -0.1 }[e.key];
+    if (step) { e.preventDefault(); setPetScale(petScale() + step); } else if (e.key === 'Home') { e.preventDefault(); setPetScale(1); }
+  });
+}
 async function loadPets() {
   let d;
   try { d = await api('/api/pets'); } catch { return; }
@@ -1350,6 +1384,7 @@ function bind() {
 
 async function init() {
   initPet();
+  initPetResize();
   loadPets();
   setPetState('idle', '點我互動・爪印換寵物', 3200);
   bind();

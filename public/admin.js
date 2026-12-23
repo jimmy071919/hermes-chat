@@ -90,6 +90,13 @@ async function setPetHidden(id, hide) {
   try { await api('/api/pets/hidden', { method: 'PUT', body: jbody({ hidden: [...next] }) }); } catch (e) { toast('更新失敗：' + e.message); }
   await petsChanged();
 }
+function petSizeControl() {
+  const pct = Math.round(petScale() * 100);
+  const range = h('input', { type: 'range', class: 'pet-size-input', min: String(PET_SCALE_MIN * 100), max: String(PET_SCALE_MAX * 100), step: '5', value: String(pct), 'aria-label': '寵物大小' });
+  const label = h('span', {}, `${pct}%`);
+  range.addEventListener('input', () => setPetScale(range.value / 100));
+  return h('div', { class: 'pet-size' }, range, label, btn('還原', () => setPetScale(1), 'ghost'));
+}
 async function renderPets(body) {
   const version = A.renderVersion;
   await loadPets();
@@ -107,6 +114,8 @@ async function renderPets(body) {
   const list = h('div', { class: 'cards' });
   body.append(
     h('div', { class: 'admin-note' }, h('span', {}, '上傳 .aseprite／.ase 檔，會自動轉成動畫。若檔案有名為「idle」的標籤，只使用該段影格，否則使用全部影格；隱藏的圖層不會顯示。原始檔會保留，可隨時下載。')),
+    h('div', { class: 'section-head' }, h('h3', {}, '大小')),
+    petSizeControl(),
     h('div', { class: 'section-head' }, h('h3', {}, '新增寵物')),
     h('div', { class: 'pet-upload' }, name, fileInput, upload),
     h('div', { class: 'section-head' }, h('h3', {}, '現有寵物')),
